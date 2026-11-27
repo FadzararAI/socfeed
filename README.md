@@ -4,12 +4,12 @@ List **recent public posts** from a social profile URL or `@handle`, with option
 
 This is a **separate runtime** from [socmeta](https://github.com/FadzararAI/socmeta) (single-post metadata + comments). Use `socfeed` for profiles/discovery, `socmeta` for post URLs.
 
-Detailed write-up (metrics, parameters, limits, challenges, blockers) by feature:
+Capabilities (STE100 + glossary terms in [GLOSSARY.md](GLOSSARY.md)):
 
-- **[Profile scraper](docs/CAPABILITIES.md#1-profile-scraper)** — working (6 platforms)
-- **[Keywords / hashtag scraper (ongoing)](docs/CAPABILITIES.md#2-keywords--hashtag-scraper-ongoing)** — progress table, per-platform blockers, roadmap
+- [Profile scraper](docs/CAPABILITIES.md#1-profile-scraper) — working (6 platforms)
+- [Keywords / Hashtag scraper (ongoing)](docs/CAPABILITIES.md#2-keywords--hashtag-scraper-ongoing) — progress, Blockers, roadmap
 
-Post extract + comments: **[socmeta CAPABILITIES](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md)**.
+Post Extract + Comment Threads: [socmeta CAPABILITIES](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md).
 
 ```
 profile URL / @handle → recent posts
