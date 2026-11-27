@@ -1,0 +1,62 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "socfeed"
+version = "0.1.1"
+description = "List recent public posts from social profiles, plus TikTok search/hashtag discovery."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "FadzararAI" }]
+keywords = [
+    "social-media",
+    "profile",
+    "feed",
+    "scraper",
+    "instagram",
+    "tiktok",
+    "twitter",
+    "x",
+    "facebook",
+    "threads",
+    "youtube",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Internet :: WWW/HTTP",
+]
+dependencies = [
+    "yt-dlp>=2024.8.0",
+    "curl_cffi>=0.6.0",
+    "tls-client3>=1.1.2",
+]
+
+[project.optional-dependencies]
+enrich = ["socmeta>=0.1.1"]
+search = ["playwright>=1.40"]
+dev = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/FadzararAI/socfeed"
+Repository = "https://github.com/FadzararAI/socfeed"
+Issues = "https://github.com/FadzararAI/socfeed/issues"
+
+[project.scripts]
+socfeed = "socfeed.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/socfeed"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/README.md",
+    "/LICENSE",
+    "/NOTICE",
+]

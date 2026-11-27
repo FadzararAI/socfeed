@@ -1,0 +1,32 @@
+socfeed
+=======
+
+Copyright (c) 2026 FadzararAI
+
+This product includes third-party software:
+
+1. yt-dlp (Unlicense)
+   https://github.com/yt-dlp/yt-dlp
+   Used as a runtime dependency for YouTube / TikTok profile playlists.
+   Runtime patches in socfeed/ytdlp_patch.py map extra fields already
+   present in those payloads.
+
+2. facebook-posts-details (MIT)
+   Copyright (c) 2026 Aman / binarykernal
+   https://github.com/binarykernal/facebook-posts-details
+   Vendored under src/socfeed/vendor/facebook_posts_details/
+   See that directory's LICENSE file.
+
+3. threads-scraper (MIT)
+   Copyright (c) 2026 ToolzerHub
+   https://github.com/toolzerhub/threads-scraper
+   Vendored as src/socfeed/vendor/threads_scraper.py
+   See src/socfeed/vendor/THREADS_LICENSE.
+
+4. FixTweet / fxtwitter (public HTTP API)
+   https://api.fxtwitter.com
+   Used at runtime for X/Twitter profile timelines (no code vendored).
+
+5. socmeta (MIT) — optional
+   https://github.com/FadzararAI/socmeta
+   Used only when --enrich is requested (per-post metadata).
