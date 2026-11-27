@@ -1,6 +1,6 @@
 # socfeed — capabilities by feature
 
-`socfeed` covers **profile scraping** (list recent posts from a profile) and **keyword / hashtag discovery** (ongoing).  
+`socfeed` covers **profile scraping** (list recent posts from a profile) and an **ongoing keywords / hashtags scraper** ([§2](#2-keywords--hashtag-scraper-ongoing) — progress table, shipped vs not shipped, per-platform blockers).  
 Single-post metrics and comment threads live in [`socmeta`](https://github.com/FadzararAI/socmeta) — see [socmeta CAPABILITIES](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md).
 
 No login is used. Each section below is self-contained: status, metrics, parameters, limits, challenges, and blockers (with why + what it would take).
@@ -91,14 +91,37 @@ Per-platform post metric availability is documented in [socmeta → Post extract
 
 ---
 
-# 2. Keywords / hashtag discovery (ongoing)
+# 2. Keywords / hashtag scraper (ongoing)
 
-**Status:** Partial / in progress.  
-**CLI today:** TikTok only (`socfeed search` · `socfeed hashtag`).  
-**Proven in probes but not wired to CLI yet:** YouTube search, Threads search.  
-**Blocked or weak:** Instagram, X, Facebook posts-search.
+> **Feature status: ONGOING** — not feature-complete across platforms.  
+> This section is the living progress log: what shipped, what was proven in probes, what is blocked, and what each platform still needs.
 
-**Entry points (TikTok):** `socfeed search …` · `socfeed hashtag …` · `discover_posts()` · `discover_posts_many()`
+## 2.0 Current progress
+
+| Platform | Keyword search | Hashtag / tag | In CLI? | Progress | Main blocker right now |
+|----------|:--------------:|:-------------:|:-------:|----------|------------------------|
+| **TikTok** | Built | Built | **Yes** (`search` / `hashtag`) | Code + filters (`--sort`, `--posted`) shipped; live pulls often empty on datacenter IPs | **IP / bot gate** — needs residential `--proxy` |
+| **YouTube** | Proven in probes | N/A (search filters cover recency) | **No** | Innertube + yt-dlp `ytsearch` return real results (e.g. `gta6`, today/week) | **Wiring** — map into `socfeed search --platform youtube` |
+| **Threads** | Proven in probes | Tag URL exists upstream; not wrapped yet | **No** | Logged-out `/search` returns ~20 posts (`default` / `recent`); no proxy needed in tests | **Wiring** + accept **no pagination** (~18–24 cap) |
+| **Facebook** | Weak / blocked | Partial (page loads) | **No** | `/search/posts` empty/404 logged out here; `/hashtag/…` and `/watch/explore/…` returned public `gta6` media | **Anonymous posts search gated**; only approximate substitutes |
+| **Instagram** | Blocked | Weak Top-only | **No** | Not started — surfaces redirect or require session | **Login wall** |
+| **X** | Blocked | N/A | **No** | Not started — search redirects to login; FixTweet has no search | **Login wall** / no public search API |
+
+**Shipped so far (TikTok only)**
+
+- CLI: `socfeed search <keyword…>` · `socfeed hashtag <tag…>`
+- API: `discover_posts()` · `discover_posts_many()`
+- Filters: `--sort relevant|likes|newest` · `--posted all|day|week|month|quarter|halfyear`
+- Ops: `--proxy`, `--headed`, Playwright capture of signed listing XHRs
+- Failure mode: empty listing XHRs → `status: fail` with an explicit IP-gate message
+
+**Not shipped yet**
+
+- `socfeed search --platform youtube|threads|facebook|…`
+- First-class Facebook hashtag / Watch-explore mode (only probed)
+- Any Instagram or X keyword path under the no-login design
+
+**Entry points (TikTok today):** `socfeed search …` · `socfeed hashtag …` · `discover_posts()` · `discover_posts_many()`
 
 ## 2.1 What it is trying to do
 

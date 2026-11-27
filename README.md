@@ -6,8 +6,8 @@ This is a **separate runtime** from [socmeta](https://github.com/FadzararAI/socm
 
 Detailed write-up (metrics, parameters, limits, challenges, blockers) by feature:
 
-- **[Profile scraper](docs/CAPABILITIES.md#1-profile-scraper)**
-- **[Keywords / hashtag discovery (ongoing)](docs/CAPABILITIES.md#2-keywords--hashtag-discovery-ongoing)**
+- **[Profile scraper](docs/CAPABILITIES.md#1-profile-scraper)** — working (6 platforms)
+- **[Keywords / hashtag scraper (ongoing)](docs/CAPABILITIES.md#2-keywords--hashtag-scraper-ongoing)** — progress table, per-platform blockers, roadmap
 
 Post extract + comments: **[socmeta CAPABILITIES](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md)**.
 
@@ -92,18 +92,26 @@ found = discover_posts("cats", platform="tiktok", mode="search", sort="newest", 
 tag = discover_posts("funny", platform="tiktok", mode="hashtag", sort="likes", posted="week")
 ```
 
-## Known limits (summary)
+## Keywords / hashtags — ongoing progress (summary)
+
+| Platform | Progress | Blocker |
+|----------|----------|---------|
+| TikTok | CLI shipped (`search` / `hashtag`, sort + posted) | Datacenter IP gate → residential `--proxy` |
+| YouTube | Probes OK (today/week filters) | Not in CLI yet |
+| Threads | Probes OK (~20 posts, no proxy) | Not in CLI yet; no pagination |
+| Facebook | Hashtag/Watch partial; posts search blocked | Anonymous SERP gated |
+| Instagram | Not started | Login wall |
+| X | Not started | Login wall |
+
+Full progress log, parameters, and “what’s needed”: **[docs/CAPABILITIES.md §2](docs/CAPABILITIES.md#2-keywords--hashtag-scraper-ongoing)**.
+
+## Known limits (profiles)
 
 | Area | Limit |
 |------|--------|
 | Instagram profiles | ~12 posts logged out |
 | Threads profiles | ~200 newest posts logged out |
-| TikTok search/hashtag | Often empty on datacenter IPs — needs **residential proxy** |
-| YouTube / Threads keyword search | Works in probes; **not wired to CLI yet** |
-| Instagram / X keyword search | **Login-walled** for anonymous clients |
-| Facebook posts search | Often blocked logged out; hashtag / Watch explore are weaker substitutes |
-
-Details and “what it would take to fix” each blocker: **[docs/CAPABILITIES.md](docs/CAPABILITIES.md)**.
+| X defaults | Replies/reposts excluded unless opted in |
 
 ## Notes
 
