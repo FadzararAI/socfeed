@@ -1,178 +1,239 @@
-# socfeed — capabilities, metrics, and limitations
+# socfeed — capabilities by feature
 
-`socfeed` lists **recent public posts from a profile**, and (partially) **discovers posts by keyword / hashtag**. Single-post metrics and comment threads live in [`socmeta`](https://github.com/FadzararAI/socmeta).
+`socfeed` covers **profile scraping** (list recent posts from a profile) and **keyword / hashtag discovery** (ongoing).  
+Single-post metrics and comment threads live in [`socmeta`](https://github.com/FadzararAI/socmeta) — see [socmeta CAPABILITIES](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md).
 
-No login is used. Where a surface is login-walled or IP-gated, this document states the blocker, why it happens, and what would be required to make it work.
-
----
-
-## Scope at a glance
-
-| Capability | Status | Platforms |
-|------------|--------|-----------|
-| Profile → recent posts | **Working** | YouTube, TikTok, X, Instagram, Facebook, Threads |
-| Bulk profile URLs | **Working** | Same |
-| Optional per-post enrich via socmeta | **Working** | Same (`--enrich` / `enrich=True`) |
-| Keyword search | **Partial** | TikTok CLI present but often IP-gated; YouTube & Threads proven in probes, not wired to CLI yet; IG / X / FB posts-search blocked or incomplete |
-| Hashtag / tag feeds | **Partial** | TikTok CLI present but often IP-gated; Facebook hashtag/Watch explore works as a weak substitute; others not in CLI |
+No login is used. Each section below is self-contained: status, metrics, parameters, limits, challenges, and blockers (with why + what it would take).
 
 ---
 
-## Profile feeds (working)
+# 1. Profile scraper
 
-### Workflow
+**Status:** Working on YouTube, TikTok, X, Instagram, Facebook, Threads.  
+**Entry points:** `socfeed <profile…>` · `profile_posts()` · `profile_posts_many()`
+
+## 1.1 What it does
+
+Given one or more **profile URLs or `@handles`**, list recent **public** posts. Optionally **`--enrich`** each post through `socmeta` for full engagement fields.
 
 ```
-profile URL / @handle → platform feed
-                      → optional --enrich (socmeta.extract per post URL)
+profile URL / @handle → platform feed → posts[]
+                       → optional socmeta.extract per post (--enrich)
 ```
 
-### Feed sources
+## 1.2 Metrics
 
-| Platform | Source | Typical depth / notes |
-|----------|--------|------------------------|
-| YouTube | `/videos` (default), `/shorts`, or `both` | `--content videos\|shorts\|both`; missing Shorts tab → empty list + note, not a hard fail |
-| TikTok | yt-dlp user playlist | Subject to yt-dlp/TikTok extractor health |
-| X | FixTweet profile statuses | Replies and reposts **excluded by default**; opt in with flags |
-| Instagram | Public profile grid | About **~12** posts logged out; no deep pagination without login |
-| Facebook | Timeline GraphQL (posts + reels) | Numeric `profile.php?id=` profiles use alternate tabs; soft limits apply |
-| Threads | Public profile posts | Roughly up to ~**200** newest posts logged out; then the list ends |
+**Without `--enrich`:** whatever the feed embed provides — typically `url`, `id`, `username`, caption snippet, and partial counts (`likes` / `views` / … when present).
 
-### Metrics on each post
-
-When **not** enriching, fields are whatever the feed embed provides (often URL, id, caption snippet, and partial counts).
-
-With **`--enrich`**, each post is re-fetched through `socmeta` for the shared schema:
+**With `--enrich`:** each post is re-fetched as a socmeta post row:
 
 `platform`, `url`, `id`, `username`, `display_name`, `caption`, `likes`, `comments`, `reposts`, `shares`, `bookmarks`, `views`, `followers`, `post_date`, `status`, …
 
-See [socmeta field coverage](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md) for per-platform metric availability.
+Per-platform post metric availability is documented in [socmeta → Post extractor](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md#1-post-extractor).
 
-### Parameters
+**Feed-level fields:** `platform`, `username`, `display_name`, `followers`, `profile_url`, `count`, `source`, `note`, `status`, plus YouTube `youtube_content` / `missing_tabs` / `empty_tabs` when relevant.
 
-| Parameter | Default | Meaning |
-|-----------|---------|---------|
-| `refs` | required | One or more profile URLs or `@handles` |
-| `--platform` | auto from URL | Required for bare `@handle` |
-| `--limit` | `12` | Max posts (YouTube `both` = per tab) |
-| `--enrich` | off | Full metrics via socmeta (extra HTTP per post) |
-| `--include-replies` | off | **X** — keep reply / thread-continuation statuses |
-| `--include-reposts` | off | **X** — keep retweets of other accounts |
-| `--content` | `videos` | **YouTube** — `videos` · `shorts` · `both` |
-| `--cookies-from-browser` / `--cookiefile` | none | Passed through to yt-dlp-backed paths |
-| `-v` | off | Verbose extractor logs |
+## 1.3 Parameters
 
-### Limitations (profile feeds)
+| Parameter | Default | Detail |
+|-----------|---------|--------|
+| `refs` | required | One or more profile URLs or `@handles` (bulk OK) |
+| `--platform` | from URL | Required when the ref is a bare `@handle` |
+| `--limit` | `12` | Max posts; for YouTube `--content both`, limit is **per tab** |
+| `--enrich` | off | Full metrics via socmeta (one HTTP extract per post) |
+| `--include-replies` | off | **X only** — keep reply / thread-continuation statuses |
+| `--include-reposts` | off | **X only** — keep retweets of other accounts |
+| `--content` | `videos` | **YouTube only** — `videos` · `shorts` · `both` |
+| `--cookies-from-browser` / `--cookiefile` | none | Passed to yt-dlp-backed paths |
+| `-v` | off | Verbose logs |
 
-| Limit | Why |
-|-------|-----|
-| Instagram ~12 posts | Logged-out profile HTML only embeds the first grid page; cursors need a logged-in app/web session |
-| Threads ceiling ~200 | Logged-out GraphQL pagination stops; older history is not served anonymously |
-| X defaults hide replies/reposts | Deliberate product choice for “posts only”; use flags to opt in |
-| Enrich multiplies cost | Each post becomes a full socmeta extract — slower and easier to rate-limit |
-| Soft rate limits | Sequential bulk is safer; aggressive parallelism can trip CDN/WAF empty responses |
-| yt-dlp TikTok user lists | Upstream TikTok extractors are intermittently marked broken; feeds may fail until yt-dlp recovers |
+## 1.4 Per-platform details
+
+| Platform | How the feed is read | Practical depth |
+|----------|----------------------|-----------------|
+| YouTube | Channel `/videos`, `/shorts`, or both | Tab must exist; missing Shorts → empty + note, not a hard crash |
+| TikTok | yt-dlp user playlist | Depends on yt-dlp/TikTok extractor health |
+| X | FixTweet profile statuses | Replies/reposts stripped unless flags set; transient FixTweet 404s are retried |
+| Instagram | Public profile HTML grid | About **~12** posts; no reliable anonymous cursor |
+| Facebook | Timeline GraphQL (posts + reels) | Numeric `profile.php?id=` uses alternate tabs; depth varies |
+| Threads | Public profile GraphQL / page | About **~200** newest posts, then the list ends |
+
+## 1.5 Limits
+
+| Limit | Detail |
+|-------|--------|
+| Instagram ~12 posts | Logged-out profile only embeds the first grid page |
+| Threads ~200 posts | Logged-out pagination stops; older history is not served anonymously |
+| X “posts only” default | Replies and reposts are filtered unless you opt in |
+| Enrich cost | `--enrich` turns 1 feed call into `1 + N` post extracts |
+| Sequential bulk profiles | `profile_posts_many` is one profile after another |
+| Soft rate limits | Bursting many profiles/enriches can yield empty GraphQL or yt-dlp failures |
+
+## 1.6 Challenges
+
+| Challenge | Detail |
+|-----------|--------|
+| Feed metrics ≠ post-page metrics | Grid/timeline cards often omit exact likes/views until enrich |
+| YouTube Shorts tab absence | Channels without Shorts must not be treated as extractor failure |
+| Facebook profile URL shapes | Slug vs `profile.php?id=` need different feed entry points |
+| yt-dlp TikTok user lists | Upstream periodically marks TikTok user extractors broken |
+| Distinguishing empty creator vs gate | A real empty Shorts tab and a blocked feed can both look empty — notes try to clarify |
+
+## 1.7 Blockers (profile scraper)
+
+| Blocker | Why | What’s needed |
+|---------|-----|----------------|
+| Private / banned profile | Not visible logged out | Login with access — **out of scope** |
+| Instagram deep timeline | Cursors and app APIs expect a session | IG cookies / mobile session |
+| Threads full history | Product caps anonymous pagination | Official API or login |
+| TikTok profile via broken yt-dlp path | Extractor/app-info outage | yt-dlp update, cookies, or alternate web playlist API |
+| X FixTweet outage | Third-party dependency | Retry later or alternate timeline provider |
 
 ---
 
-## Discovery: keyword search & hashtags
+# 2. Keywords / hashtag discovery (ongoing)
 
-Discovery is the hardest surface: platforms either require login, sign every listing request, or score datacenter IPs and return **HTTP 200 with an empty body**.
+**Status:** Partial / in progress.  
+**CLI today:** TikTok only (`socfeed search` · `socfeed hashtag`).  
+**Proven in probes but not wired to CLI yet:** YouTube search, Threads search.  
+**Blocked or weak:** Instagram, X, Facebook posts-search.
 
-### Implemented in CLI today
+**Entry points (TikTok):** `socfeed search …` · `socfeed hashtag …` · `discover_posts()` · `discover_posts_many()`
 
-```bash
-pip install 'socfeed[search]'
-playwright install chromium
+## 2.1 What it is trying to do
 
-socfeed search <keyword…>  --platform tiktok [--sort …] [--posted …] [--proxy …]
-socfeed hashtag <tag…>     --platform tiktok [--sort …] [--posted …] [--proxy …]
+Find posts by **keyword** or **hashtag/tag**, with optional **sort** and **recency window** (day / week / …), without logging in.
+
+```
+keyword / tag → platform discovery surface → posts[]
+             → --sort · --posted filters
 ```
 
-| Parameter | Values | Meaning |
-|-----------|--------|---------|
-| `--sort` | `relevant` (default), `likes`, `newest` | Ranking preference |
-| `--posted` | `all`, `day` (24h), `week`, `month`, `quarter`, `halfyear` | Recency window |
-| `--limit` | default `20` | Max posts returned |
-| `--proxy` | URL | Playwright proxy (use **residential** if gated) |
-| `--headed` | flag | Show the browser (sometimes helps bot checks) |
+This is harder than profiles or single-post extract: discovery endpoints are the most aggressively gated.
 
-**TikTok mapping:** search passes `sort_type` + `publish_time` into the public search URL; hashtag pages have no stable server-side time filter, so `--posted` is applied client-side after capture.
+## 2.2 Metrics (when a result row is returned)
 
-### Platform status (discovery)
+Same shape as a light feed post: `url`, `id`, `username`, `display_name`, `caption`, `likes`, `comments`, `shares`, `bookmarks`, `views`, `post_date`, `duration`, `status`.
 
-#### TikTok — CLI present, often IP-gated
+Discovery envelope: `platform`, `mode` (`search`|`hashtag`), `query`, `sort`, `posted`, `count`, `source`, `note`, `status`, `error`.
 
-| | |
-|--|--|
-| **What works in principle** | Keyword search and hashtag (`/tag/…`) via Playwright capture of signed `item_list` / `search` XHRs. Native day/week-style windows on search. |
-| **What fails here** | Many datacenter / cloud IPs get empty listing responses (`tt_orcas_res: 1`) even when the page itself signs `X-Bogus` / `X-Gnarly`. For You / recommend may still work on the same IP. |
-| **Why** | TikTok applies endpoint-specific anti-bot scoring. Search and hashtag feeds are stricter than FYP. Missing signatures are *not* the only issue — a “correct” browser session can still be gated by IP reputation. |
-| **What it needs to work** | A **residential** (or otherwise clean) egress: `--proxy http://user:pass@host:port`, or running from a residential network. Optional headed mode. Login cookies are *not* required for public tags/search when the IP is trusted. |
+## 2.3 Parameters (TikTok CLI)
 
-#### YouTube — works (not yet in `socfeed search` CLI)
+| Parameter | Values | Detail |
+|-----------|--------|--------|
+| `queries` | required | One or more keywords or tags (bulk OK) |
+| `--platform` | `tiktok` (only) | Other platforms not in CLI yet |
+| `--limit` | default `20` | Max posts returned after filters |
+| `--sort` | `relevant` · `likes` · `newest` | Ranking preference |
+| `--posted` | `all` · `day` · `week` · `month` · `quarter` · `halfyear` | Recency window (`day` = ~24h) |
+| `--proxy` | URL | Playwright proxy — use **residential** if gated |
+| `--headed` | flag | Visible browser; sometimes helps bot checks |
 
-| | |
-|--|--|
-| **What works** | Guest innertube `youtubei/v1/search` and yt-dlp `ytsearchN:query`. Filters such as **today**, **this week**, and **upload date** return real `gta6` results without login. |
-| **Why it works** | YouTube still serves a full anonymous search API to ordinary web clients. |
-| **What’s needed for CLI** | Wire `socfeed search --platform youtube` (and map `--posted` / `--sort` onto innertube `params`). No proxy required in normal conditions. |
-| **Limits** | Soft quotas; results are ranked/filtered by Google; “today” is YouTube’s notion of recency, not a hard timestamp predicate on our side. |
+Requires: `pip install 'socfeed[search]' && playwright install chromium`.
 
-#### Threads — works (not yet in `socfeed search` CLI)
+**TikTok mapping:** search URLs get `sort_type` + `publish_time`. Hashtag pages lack a stable server time filter, so `--posted` is applied **client-side** after capture (may need over-fetch).
 
-| | |
-|--|--|
-| **What works** | Logged-out `/search?q=…&serp_type=default|recent` embedded JSON (~**18–24** posts). Proven for `gta6` with no proxy. |
-| **Why** | Threads still SSR/embeds one search page for anonymous visitors. |
-| **What’s needed for CLI** | Expose `socfeed search --platform threads` using the vendored scraper (`serp_type` → `--sort relevant|newest`). Client-side `--posted` filter only (no native 24h API). |
-| **Limits** | **No second page** (`has_next_page` false). Re-querying reshuffles a small sample. Official Meta Keyword Search API needs app review + `threads_keyword_search` and is out of scope for this no-login design. |
+## 2.4 Platform-by-platform status
 
-#### Facebook — partial public surfaces; posts search blocked
+### 2.4.1 TikTok — implemented, often IP-gated
 
-| | |
-|--|--|
-| **Blocked** | `/search/posts/?q=…` often returns empty/404 for logged-out clients on restricted egress. |
-| **Weaker substitutes that still load** | `/hashtag/<tag>` and `/watch/explore/<query>` can return public posts/reels (e.g. `gta6`), without a clean native 24h control. |
-| **Why** | Meta tightened anonymous SERP GraphQL; hashtag/Watch explore remain marketing/discovery pages with thinner guarantees. |
-| **What it needs** | Either residential IP + reverse‑engineered search GraphQL docs that still answer logged out, **or** accept hashtag/Watch as approximate discovery, **or** a logged-in session (out of scope). Date windows must be enforced client-side and will be incomplete. |
+| | Detail |
+|--|--------|
+| **Status** | CLI + API exist (`search` / `hashtag`) |
+| **How** | Playwright loads the public page and captures signed listing XHRs (`/api/search/item/full/`, `/api/challenge/item_list/`) |
+| **Limits** | Listing depth is whatever the page paginates while scrolling; still a sample, not the full index |
+| **Challenges** | Requests must be signed (`X-Bogus` / `X-Gnarly` / …). Signing alone is not enough on bad IPs |
+| **Blocker** | Datacenter / cloud IPs frequently get **HTTP 200 + empty body** (`tt_orcas_res: 1`) on search/hashtag, while For You may still work on the same machine |
+| **Why** | Endpoint-specific anti-bot / IP reputation — search and hashtag are stricter than FYP |
+| **What’s needed** | Residential (or clean) egress via `--proxy`, or run on a residential network. Login is not required for public tags/search when the IP is trusted |
 
-#### Instagram — largely login-walled
+### 2.4.2 YouTube — works in probes, CLI not wired yet
 
-| | |
-|--|--|
-| **Blocked** | Keyword search UI and GraphQL (`/explore/search/…`) redirect or require an authenticated viewer. Hashtag “recent” is commonly login-only; logged-out tag pages expose a small **Top** mix only. |
-| **Why** | Meta moved search behind `xdt_viewer` / session checks in 2025–2026; anonymous SERP is no longer a stable public API. |
-| **What it needs** | A real Instagram session (cookies) and ongoing maintenance against anti-bot challenges — deliberately out of scope for no-login `socfeed`. Third-party “popular reels” pages may offer a tiny anonymous batch (~12) without true keyword+day filters. |
+| | Detail |
+|--|--------|
+| **Status** | Ongoing — extractor path proven (innertube + yt-dlp `ytsearch`) |
+| **How** | Guest `youtubei/v1/search` with filter params (today / this week / upload date / relevance) |
+| **Limits** | Soft quotas; ranking is Google’s; “today” is YouTube’s bucket, not our own timestamp predicate |
+| **Challenges** | Innertube `params` blobs are opaque and can rotate |
+| **Blocker (product)** | Not exposed as `socfeed search --platform youtube` yet |
+| **Why it’s easier than TikTok** | Anonymous search API still returns full JSON without residential proxy in normal conditions |
+| **What’s needed** | Wire CLI/API: map `--sort` / `--posted` → innertube params; no login required for public results |
 
-#### X — login-walled for search
+### 2.4.3 Threads — works in probes, CLI not wired yet
 
-| | |
-|--|--|
-| **Blocked** | `x.com/search` redirects to login. Guest search endpoints 404. FixTweet has profile/conversation APIs but **no search**. Public Nitter-style mirrors are largely offline or captcha-gated. |
-| **Why** | X deprecated anonymous search after API commercialization; remaining guest tokens do not expose a supported search product. |
-| **What it needs** | An authenticated X account (cookie or API bearer with search scope), or a maintained third-party mirror — all outside the current no-login design. Profile timelines via FixTweet remain available for **known handles**, not keyword discovery. |
+| | Detail |
+|--|--------|
+| **Status** | Ongoing — vendored scraper `search()` proven (e.g. `gta6`) |
+| **How** | Logged-out `/search?q=…&serp_type=default|recent` with embedded JSON |
+| **Limits** | About **18–24** posts; **no next page**; re-query only reshuffles the sample |
+| **Challenges** | No native day/week API — `--posted` would be client-side on that one page |
+| **Blocker (product)** | Not exposed as `socfeed search --platform threads` yet |
+| **Why it works logged out** | Threads still embeds one SERP for anonymous visitors |
+| **What’s needed for “complete” keyword monitoring** | Either accept the ~20-post sample, or use Meta’s official Keyword Search API (app review + `threads_keyword_search`) — outside this no-login design |
+
+### 2.4.4 Facebook — partial substitutes only
+
+| | Detail |
+|--|--------|
+| **Status** | Ongoing / weak — **not** in CLI |
+| **Blocked path** | `/search/posts/?q=…` often empty or 404 for logged-out clients |
+| **Weaker paths that still load** | `/hashtag/<tag>`, `/watch/explore/<query>` can return public posts/reels |
+| **Limits** | No reliable native 24h control; hashtag pages can be very thin; Watch explore is not the same as posts search |
+| **Challenges** | Fuzzy ranking; GraphQL search docs churn; date filters on FB search are noisy even when they work elsewhere |
+| **Why posts search fails** | Meta tightened anonymous SERP; many egresses never receive the result module |
+| **What’s needed** | Residential IP + a still-live logged-out search GraphQL path, **or** accept hashtag/Watch as approximate discovery, **or** login (out of scope) |
+
+### 2.4.5 Instagram — login-walled
+
+| | Detail |
+|--|--------|
+| **Status** | Not started in socfeed (blocked by platform policy/surface) |
+| **Blocker** | Keyword search UI/GraphQL expect an authenticated viewer; `/explore/search` redirects to login. Hashtag “recent” is commonly login-only; logged-out tags show a small Top mix only |
+| **Why** | Meta moved search behind session / `xdt_viewer` checks (2025–2026) |
+| **What’s needed** | Real Instagram cookies + continuous anti-bot maintenance — **out of scope** for no-login socfeed. Tiny anonymous “popular” batches (~12) are not a substitute for keyword+day search |
+
+### 2.4.6 X — login-walled
+
+| | Detail |
+|--|--------|
+| **Status** | Not started in socfeed (blocked) |
+| **Blocker** | `x.com/search` redirects to login; guest search endpoints 404; FixTweet has **no search** (profile + conversation only); public Nitter-style mirrors are mostly offline/captcha |
+| **Why** | Anonymous search was removed as X commercialized the API |
+| **What’s needed** | Authenticated X account (cookie or API bearer with search) or a maintained mirror — **out of scope**. Profile timelines for **known handles** still work via FixTweet (see Profile scraper) |
+
+## 2.5 Cross-cutting challenges (discovery)
+
+| Challenge | Detail |
+|-----------|--------|
+| “Empty” is ambiguous | Zero posts may mean no matches **or** an IP/login gate — TikTok path emits an explicit gate error when listing XHRs are empty |
+| Sort on a capped sample | Client-side `top`/`newest` only reorder what was fetched, not the whole index |
+| Proxy ops | Residential proxies become part of the runtime for TikTok discovery, not an optional nice-to-have on bad IPs |
+| Scope control | Official APIs (Meta Threads Keyword Search, X API) need app review / paid tiers — deliberately separate from this project’s no-login stance |
+
+## 2.6 What’s next (ongoing roadmap)
+
+1. Wire **YouTube** and **Threads** into `socfeed search --platform …`.
+2. Keep TikTok path, document proxy as a first-class requirement when gated.
+3. Optionally add Facebook **hashtag / Watch explore** as an approximate mode with clear labeling (not true posts search).
+4. Do **not** pretend Instagram/X keyword search works without auth — document as blocked until scope changes.
+
+---
+
+# 3. Related: post extract & comments
+
+Those features are implemented in **socmeta**, with their own limits and blockers:
+
+- [Post extractor](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md#1-post-extractor)
+- [Comments scraper](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md#2-comments-scraper)
 
 ---
 
 ## Error model
 
-- Profile / discovery results use `status: "ok"` or `status: "fail"`.
-- Bulk helpers return one result object per input; one failure does not abort the batch.
-- TikTok discovery failures from empty listing XHRs include an explicit **IP gate** message and suggest `--proxy`.
+- `status: "ok"` / `status: "fail"` per profile or discovery query.
+- Bulk APIs return one object per input; one failure does not stop the batch.
+- TikTok discovery gate → fail with a message pointing at `--proxy`.
 
----
+## License / notices
 
-## Design stance
-
-1. **No login** for core paths — private and friends-only content will not appear.
-2. **Honest empties** — prefer `status: fail` + reason over silently returning zero posts when the platform gated us.
-3. **Residential egress** is part of the operational story for TikTok (and sometimes Facebook) discovery, not a code bug by itself.
-4. **socmeta vs socfeed** — post/comments vs profile/discovery stay separate so each runtime stays focused.
-
----
-
-## Related
-
-- [socmeta CAPABILITIES](https://github.com/FadzararAI/socmeta/blob/main/docs/CAPABILITIES.md)
-- [NOTICE](../NOTICE)
+MIT — [LICENSE](../LICENSE). Third-party attributions — [NOTICE](../NOTICE).
