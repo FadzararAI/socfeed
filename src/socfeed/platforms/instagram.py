@@ -9,6 +9,8 @@ from typing import Any
 
 from curl_cffi import requests as crequests
 
+from socfeed.ig_auth import apply_instagram_cookies, instagram_request_cookies
+
 logger = logging.getLogger(__name__)
 
 _IG_HEADERS = {
@@ -195,19 +197,30 @@ def extract_followers_from_html(
 
 def _get_profile_html(username: str) -> tuple[str, int, str]:
     handle = username.lstrip("@")
+    cookies = instagram_request_cookies()
     resp = crequests.get(
         f"https://www.instagram.com/{handle}/",
         impersonate="chrome",
         timeout=30,
         headers=_IG_HEADERS,
+        cookies=cookies,
     )
     return resp.text, resp.status_code, handle
 
 
 def profile_followers(username: str) -> int | None:
-    """Public follower count for an Instagram username, or ``None`` if missing."""
+    """Public follower count for an Instagram username, or ``None`` if missing.
+
+    If ``IG_SESSION_ID`` is configured but Instagram shows a login wall, raises
+    ``SessionExpiredError`` so callers renew the cookie instead of treating it
+    as a quiet miss.
+    """
+    from socfeed.ig_auth import instagram_session_configured, raise_for_instagram_auth_failure
+
     html, status, handle = _get_profile_html(username)
     followers, reason = extract_followers_from_html(html, handle, http_status=status)
+    if followers is None and reason == "login_wall_or_challenge" and instagram_session_configured():
+        raise_for_instagram_auth_failure(status, html, html=True)
     if followers is None:
         logger.warning(
             "instagram profile_followers miss handle=%s http_status=%s reason=%s body_len=%s",
@@ -304,6 +317,7 @@ def list_profile_posts(username: str, *, limit: int = 12) -> dict[str, Any]:
     """
     handle = username.lstrip("@")
     session = crequests.Session(impersonate="chrome")
+    apply_instagram_cookies(session)
     resp = session.get(
         f"https://www.instagram.com/{handle}/",
         timeout=30,

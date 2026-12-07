@@ -112,9 +112,20 @@ def fetch_html(url, timeout=None, retries=None, proxy=None, headers=None,
         chosen = profile or _pick_profile()
         identifier = chosen["client_identifier"]
         try:
-            response = _get_session(identifier).get(
+            session = _get_session(identifier)
+            try:
+                from socfeed.fb_auth import apply_facebook_cookies, facebook_cookie_header
+
+                apply_facebook_cookies(session)
+                cookie_hdr = facebook_cookie_header()
+            except Exception:  # noqa: BLE001
+                cookie_hdr = None
+            req_headers = config.profile_headers(chosen, headers)
+            if cookie_hdr and "Cookie" not in req_headers and "cookie" not in req_headers:
+                req_headers = {**req_headers, "Cookie": cookie_hdr}
+            response = session.get(
                 url,
-                headers=config.profile_headers(chosen, headers),
+                headers=req_headers,
                 proxies=proxies,
                 timeout=timeout,
             )
@@ -125,7 +136,36 @@ def fetch_html(url, timeout=None, retries=None, proxy=None, headers=None,
             continue
 
         if response.status_code == 200:
+            try:
+                from socfeed.fb_auth import (
+                    facebook_session_configured,
+                    raise_for_facebook_auth_failure,
+                )
+                from socfeed.session_errors import SessionError
+
+                if facebook_session_configured():
+                    raise_for_facebook_auth_failure(
+                        response.status_code,
+                        response.text,
+                        html=True,
+                    )
+            except Exception as auth_exc:
+                from socfeed.session_errors import SessionError
+
+                if isinstance(auth_exc, SessionError):
+                    raise
             return response.text
+
+        try:
+            from socfeed.fb_auth import raise_for_facebook_auth_failure
+            from socfeed.session_errors import SessionError
+
+            raise_for_facebook_auth_failure(response.status_code, getattr(response, "text", None))
+        except Exception as auth_exc:
+            from socfeed.session_errors import SessionError
+
+            if isinstance(auth_exc, SessionError):
+                raise
 
         last_error = f"HTTP {response.status_code}"
         log.warning("fetch returned %s (%s/%s, %s) for %s",

@@ -13,6 +13,14 @@ import re
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
+from socfeed.fb_auth import (
+    apply_facebook_cookies,
+    facebook_cookie_header,
+    facebook_session_configured,
+    facebook_user_id,
+    raise_for_facebook_auth_failure,
+    verify_facebook_session,
+)
 from socfeed.normalize import iso_from_timestamp
 from socfeed.vendor import facebook_posts_details as fb
 from socfeed.vendor.facebook_posts_details import config as fb_config
@@ -21,8 +29,14 @@ from socfeed.vendor.facebook_posts_details.http import fetch_html
 
 
 def extract_facebook(url: str, *, with_profile: bool = True) -> dict[str, Any]:
+    if facebook_session_configured():
+        verify_facebook_session()
+
     data = fb.post_data(url, with_profile=with_profile)
     if not data:
+        if facebook_session_configured():
+            html = fetch_html(url)
+            raise_for_facebook_auth_failure(200 if html else None, html, html=True)
         raise RuntimeError(f"Facebook returned no data for {url}")
 
     user = data.get("user") or {}
@@ -240,6 +254,8 @@ def _list_from_timeline(base: str, html: str, *, limit: int) -> dict[str, Any] |
 
     profile = fb_config.BROWSER_PROFILES[0]
     session = fb_http._get_session(profile["client_identifier"])
+    apply_facebook_cookies(session)
+    fb_uid = facebook_user_id()
     headers = {
         **profile["headers"],
         "Content-Type": "application/x-www-form-urlencoded",
@@ -248,9 +264,12 @@ def _list_from_timeline(base: str, html: str, *, limit: int) -> dict[str, Any] |
         "Origin": "https://www.facebook.com",
         "Referer": base,
     }
+    cookie_hdr = facebook_cookie_header()
+    if cookie_hdr:
+        headers["Cookie"] = cookie_hdr
     body = {
-        "av": "0",
-        "__user": "0",
+        "av": fb_uid,
+        "__user": fb_uid,
         "__a": "1",
         "lsd": lsd,
         "fb_api_caller_class": "RelayModern",
