@@ -3,26 +3,228 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
 from curl_cffi import requests as crequests
+
+logger = logging.getLogger(__name__)
 
 _IG_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
     "X-IG-App-ID": "936619743392459",
 }
 
+_FOLLOWER_KEY_RE = re.compile(
+    r'"follower_count"\s*:\s*(\d+)|"followers_count"\s*:\s*(\d+)',
+    re.I,
+)
+_EDGE_FOLLOWED_BY_RE = re.compile(
+    r'"edge_followed_by"\s*:\s*\{\s*"count"\s*:\s*(\d+)',
+    re.I,
+)
+_META_DESC_RE = re.compile(
+    r'<meta\s+(?:property="og:description"|name="description")\s+content="([^"]+)"',
+    re.I,
+)
+_META_FOLLOWERS_RE = re.compile(
+    r"([\d.,]+)\s*([KkMmBb])?\s*Followers",
+    re.I,
+)
+_JSON_SCRIPT_RE = re.compile(
+    r'<script type="application/json"[^>]*>(.*?)</script>',
+    re.S,
+)
 
-def profile_followers(username: str) -> int | None:
-    r = crequests.get(
-        f"https://www.instagram.com/{username.lstrip('@')}/",
+
+def _as_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        raw = value.strip().replace(",", "").replace("\xa0", "")
+        if not raw:
+            return None
+        try:
+            return int(float(raw)) if "." in raw else int(raw)
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_compact_count(token: str, suffix: str | None = None) -> int | None:
+    """Parse ``15``, ``1,234``, ``2.4``, ``24M``, ``684M`` style counts."""
+    raw = token.strip().replace(",", "").replace("\xa0", "")
+    if not raw:
+        return None
+    mult = 1
+    suf = (suffix or "").strip().upper()
+    if not suf and raw[-1:].upper() in {"K", "M", "B"}:
+        suf = raw[-1].upper()
+        raw = raw[:-1]
+    if suf == "K":
+        mult = 1_000
+    elif suf == "M":
+        mult = 1_000_000
+    elif suf == "B":
+        mult = 1_000_000_000
+    try:
+        return int(float(raw) * mult)
+    except ValueError:
+        return None
+
+
+def _walk_follower_candidates(data: Any) -> list[tuple[str | None, int]]:
+    """Collect (username, follower_count) pairs from nested IG JSON."""
+    found: list[tuple[str | None, int]] = []
+    stack: list[Any] = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            uname = node.get("username")
+            if isinstance(uname, str):
+                uname = uname.lstrip("@").lower()
+            else:
+                uname = None
+
+            for key in ("follower_count", "followers_count", "followerCount"):
+                n = _as_int(node.get(key))
+                if n is not None:
+                    found.append((uname, n))
+
+            efb = node.get("edge_followed_by")
+            if isinstance(efb, dict):
+                n = _as_int(efb.get("count"))
+                if n is not None:
+                    found.append((uname, n))
+
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
+
+def _followers_from_json_scripts(html: str, handle: str) -> int | None:
+    handle_l = handle.lower()
+    matched: list[int] = []
+    any_counts: list[int] = []
+    for raw in _JSON_SCRIPT_RE.findall(html):
+        if "follower" not in raw.lower() and "followed_by" not in raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        for uname, n in _walk_follower_candidates(data):
+            any_counts.append(n)
+            if uname == handle_l:
+                matched.append(n)
+    if matched:
+        return matched[0]
+    # Single unambiguous count in page JSON (common on slim embeds)
+    if len(set(any_counts)) == 1:
+        return any_counts[0]
+    return None
+
+
+def _followers_from_regex(html: str) -> int | None:
+    for m in _FOLLOWER_KEY_RE.finditer(html):
+        n = _as_int(m.group(1) or m.group(2))
+        if n is not None:
+            return n
+    m = _EDGE_FOLLOWED_BY_RE.search(html)
+    if m:
+        return _as_int(m.group(1))
+    return None
+
+
+def _followers_from_meta(html: str) -> int | None:
+    for content in _META_DESC_RE.findall(html):
+        m = _META_FOLLOWERS_RE.search(content.replace("&#064;", "@"))
+        if not m:
+            continue
+        n = _parse_compact_count(m.group(1), m.group(2))
+        if n is not None:
+            return n
+    return None
+
+
+def _login_wall_hint(html: str) -> bool:
+    markers = (
+        "Log Into Instagram",
+        "loginForm",
+        '"login_page"',
+        "AuthLoginModule",
+    )
+    return any(m in html for m in markers)
+
+
+def extract_followers_from_html(
+    html: str,
+    handle: str,
+    *,
+    http_status: int | None = None,
+) -> tuple[int | None, str]:
+    """Return ``(followers, reason)``. ``reason`` is ``ok`` or a miss code."""
+    handle = handle.lstrip("@")
+
+    n = _followers_from_json_scripts(html, handle)
+    if n is not None:
+        return n, "ok_json_script"
+
+    n = _followers_from_regex(html)
+    if n is not None:
+        return n, "ok_regex"
+
+    n = _followers_from_meta(html)
+    if n is not None:
+        return n, "ok_meta_description"
+
+    if http_status is not None and http_status != 200:
+        return None, f"http_{http_status}"
+    if _login_wall_hint(html):
+        return None, "login_wall_or_challenge"
+    if not html.strip():
+        return None, "empty_body"
+    return None, "field_not_found"
+
+
+def _get_profile_html(username: str) -> tuple[str, int, str]:
+    handle = username.lstrip("@")
+    resp = crequests.get(
+        f"https://www.instagram.com/{handle}/",
         impersonate="chrome",
         timeout=30,
         headers=_IG_HEADERS,
     )
-    hits = [int(x) for x in re.findall(r'"follower_count"\s*:\s*(\d+)', r.text)]
-    return hits[0] if hits else None
+    return resp.text, resp.status_code, handle
+
+
+def profile_followers(username: str) -> int | None:
+    """Public follower count for an Instagram username, or ``None`` if missing."""
+    html, status, handle = _get_profile_html(username)
+    followers, reason = extract_followers_from_html(html, handle, http_status=status)
+    if followers is None:
+        logger.warning(
+            "instagram profile_followers miss handle=%s http_status=%s reason=%s body_len=%s",
+            handle,
+            status,
+            reason,
+            len(html),
+        )
+    else:
+        logger.debug(
+            "instagram profile_followers handle=%s count=%s via=%s http_status=%s",
+            handle,
+            followers,
+            reason,
+            status,
+        )
+    return followers
 
 
 def _caption_text(node: dict[str, Any]) -> str | None:
@@ -110,12 +312,18 @@ def list_profile_posts(username: str, *, limit: int = 12) -> dict[str, Any]:
     if resp.status_code != 200:
         raise RuntimeError(f"Instagram profile HTTP {resp.status_code}")
 
-    followers = None
-    hits = [int(x) for x in re.findall(r'"follower_count"\s*:\s*(\d+)', resp.text)]
-    if hits:
-        followers = hits[0]
+    followers, follow_reason = extract_followers_from_html(
+        resp.text, handle, http_status=resp.status_code
+    )
+    if followers is None:
+        logger.warning(
+            "instagram list_profile_posts followers miss handle=%s http_status=%s reason=%s",
+            handle,
+            resp.status_code,
+            follow_reason,
+        )
 
-    blobs = re.findall(r'<script type="application/json"[^>]*>(.*?)</script>', resp.text, re.S)
+    blobs = _JSON_SCRIPT_RE.findall(resp.text)
     media: list[dict[str, Any]] = []
     for raw in blobs:
         if '"code"' not in raw and "shortcode" not in raw:
@@ -168,6 +376,8 @@ def list_profile_posts(username: str, *, limit: int = 12) -> dict[str, Any]:
         "username": handle,
         "display_name": display_name,
         "followers": followers,
+        "followers_source": follow_reason if followers is not None else None,
+        "followers_miss_reason": None if followers is not None else follow_reason,
         "profile_url": f"https://www.instagram.com/{handle}/",
         "posts": posts,
         "count": len(posts),

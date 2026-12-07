@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "socfeed"
-version = "0.1.1"
+version = "0.1.2"
 description = "List recent public posts from social profiles, plus TikTok search/hashtag discovery."
 readme = "README.md"
 requires-python = ">=3.10"
